@@ -16,11 +16,17 @@ function parseCSV(csv) {
     } else if (char === "," && !insideQuotes) {
       row.push(value);
       value = "";
-    } else if ((char === "\n" || char === "\r") && !insideQuotes) {
+    } else if (
+      (char === "\n" || char === "\r") &&
+      !insideQuotes
+    ) {
       if (char === "\r" && next === "\n") i++;
 
       row.push(value);
-      if (row.some(cell => cell.trim() !== "")) rows.push(row);
+
+      if (row.some(cell => cell.trim() !== "")) {
+        rows.push(row);
+      }
 
       row = [];
       value = "";
@@ -30,13 +36,21 @@ function parseCSV(csv) {
   }
 
   row.push(value);
-  if (row.some(cell => cell.trim() !== "")) rows.push(row);
 
-  if (!rows.length) return [];
+  if (row.some(cell => cell.trim() !== "")) {
+    rows.push(row);
+  }
 
-  const headers = rows.shift().map(header => header.trim());
+  if (!rows.length) return {
+    headers: [],
+    data: []
+  };
 
-  return rows.map(columns => {
+  const headers = rows.shift().map(h =>
+    h.replace(/^\uFEFF/, "").trim()
+  );
+
+  const data = rows.map(columns => {
     const item = {};
 
     headers.forEach((header, index) => {
@@ -45,6 +59,39 @@ function parseCSV(csv) {
 
     return item;
   });
+
+  return { headers, data };
+}
+
+function normalizeHeader(header) {
+  return header
+    .replace(/^\uFEFF/, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
+
+function getField(item, fieldName) {
+  const wanted = normalizeHeader(fieldName);
+
+  const key = Object.keys(item).find(originalKey => {
+    const actual = normalizeHeader(originalKey);
+
+    return actual === wanted ||
+      actual.startsWith(wanted);
+  });
+
+  return key ? item[key] : "";
+}
+
+function toNumber(value) {
+  if (value === null || value === undefined) return 0;
+
+  const cleaned = String(value)
+    .replace(/[$,\s]/g, "");
+
+  const number = Number(cleaned);
+
+  return Number.isFinite(number) ? number : 0;
 }
 
 export default async function handler(req, res) {
@@ -53,8 +100,15 @@ export default async function handler(req, res) {
     "https://stakegamer.github.io"
   );
 
-  res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  res.setHeader(
+    "Access-Control-Allow-Methods",
+    "GET, OPTIONS"
+  );
+
+  res.setHeader(
+    "Access-Control-Allow-Headers",
+    "Content-Type"
+  );
 
   if (req.method === "OPTIONS") {
     return res.status(200).end();
@@ -72,7 +126,7 @@ export default async function handler(req, res) {
   if (!token) {
     return res.status(500).json({
       success: false,
-      message: "Stake API token is not configured"
+      message: "Stake API token is missing"
     });
   }
 
@@ -107,25 +161,36 @@ export default async function handler(req, res) {
       });
     }
 
-    const data = parseCSV(csv);
+    const parsed = parseCSV(csv);
+    const data = parsed.data;
 
     const rows = data.map(item => ({
-      rank: Number(item.rank) || 0,
-      user_name: item.user_name || "",
-      campaign_code: item.campaign_code || "",
-      total_wagered_amount: Number(
-        item["total_wagered_amount (USD)"]
-      ) || 0,
-      total_weighted_amount: Number(
-        item["total_weighted_amount (USD)"]
-      ) || 0,
-      last_updated_at: item.last_updated_at || ""
+      rank: toNumber(getField(item, "rank")),
+
+      user_name: getField(item, "user_name"),
+
+      campaign_code: getField(item, "campaign_code"),
+
+      total_wagered_amount: toNumber(
+        getField(item, "total_wagered_amount")
+      ),
+
+      total_weighted_amount: toNumber(
+        getField(item, "total_weighted_amount")
+      ),
+
+      last_updated_at: getField(item, "last_updated_at")
     }));
 
     return res.status(200).json({
       success: true,
-      last_updated_at: rows[0]?.last_updated_at || null,
+      last_updated_at:
+        rows[0]?.last_updated_at || null,
       total: rows.length,
+
+      // Temporary diagnostic information
+      source_headers: parsed.headers,
+
       rows
     });
 
